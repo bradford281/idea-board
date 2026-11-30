@@ -44,6 +44,7 @@ async function loadMe() {
   const data = await api('/api/me');
   state.me = data.voter;
   state.categories = data.categories;
+  state.turnstileSiteKey = data.turnstileSiteKey;
   renderAccount();
   fillCategorySelects();
   $('#tab-admin').hidden = !state.me?.isAdmin;
@@ -69,18 +70,64 @@ function fillCategorySelects() {
   $('#s-category').value = 'Other';
 }
 
+// ---------- Turnstile (bot check on sign-in) ----------
+let turnstileLoad = null;
+let turnstileWidget = null;
+let turnstileToken = null;
+
+function loadTurnstile() {
+  turnstileLoad ??= new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    s.async = true;
+    s.onload = resolve;
+    s.onerror = () => { turnstileLoad = null; reject(new Error('Could not load the verification check. Please reload the page.')); };
+    document.head.appendChild(s);
+  });
+  return turnstileLoad;
+}
+
+async function showTurnstile() {
+  if (!state.turnstileSiteKey) return;
+  turnstileToken = null;
+  try {
+    await loadTurnstile();
+    if (turnstileWidget === null) {
+      turnstileWidget = window.turnstile.render('#turnstile-box', {
+        sitekey: state.turnstileSiteKey,
+        theme: 'auto',
+        callback: (t) => { turnstileToken = t; },
+        'expired-callback': () => { turnstileToken = null; },
+        'error-callback': () => { turnstileToken = null; },
+      });
+    } else {
+      window.turnstile.reset(turnstileWidget);
+    }
+  } catch (err) {
+    const msg = $('#signin-msg'); msg.className = 'msg error'; msg.textContent = err.message;
+  }
+}
+
 function openSignin() {
   $('#signin-msg').innerHTML = '';
   $('#signin-dialog').showModal();
   $('#signin-email').focus();
+  showTurnstile();
 }
 
 $('#signin-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const msg = $('#signin-msg');
+  if (state.turnstileSiteKey && !turnstileToken) {
+    msg.className = 'msg error'; msg.textContent = 'Please complete the verification check first.';
+    return;
+  }
   msg.className = 'msg'; msg.textContent = 'Sending…';
+  const token = turnstileToken;
+  // Tokens are single-use, so get a fresh one for any retry.
+  if (state.turnstileSiteKey) { turnstileToken = null; window.turnstile?.reset(turnstileWidget); }
   try {
-    const data = await api('/api/auth/request', { method: 'POST', body: { email: $('#signin-email').value } });
+    const data = await api('/api/auth/request', { method: 'POST', body: { email: $('#signin-email').value, turnstileToken: token } });
     if (data.devLink) {
       msg.innerHTML = `<p><strong>Prototype mode:</strong> instead of emailing, here is your sign-in link.</p>
         <p class="devlink"><a href="${esc(data.devLink)}">Click to sign in</a></p>`;

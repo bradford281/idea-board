@@ -24,11 +24,12 @@ Requires Node 18+.
 
 ```
 npm install
-npm run db:init     # creates the local database and loads sample ideas
-npm run dev         # http://localhost:8787
+cp .dev.vars.example .dev.vars   # local settings (git-ignored)
+npm run db:init                  # creates the local database and loads sample ideas
+npm run dev                      # http://localhost:8787
 ```
 
-`DEV_MODE = "true"` in `wrangler.toml` shows the sign-in link on screen instead of emailing it. To try the moderator view, sign in as `moderator@example.org`.
+`.dev.vars` turns on `DEV_MODE`, which shows the sign-in link on screen instead of emailing it. It also uses Cloudflare's always-pass Turnstile test keys. To try the moderator view, sign in as `moderator@example.org`.
 
 > **Windows note:** if `db:init` fails with `SQLITE_CANTOPEN`, the project folder path is too long. Move the project to a shorter path such as `C:\dev\idea-board`, or add `--persist-to C:\dev\ib-state` to both the `wrangler d1 execute` and `wrangler dev` commands.
 
@@ -38,13 +39,28 @@ npm run dev         # http://localhost:8787
 2. `npx wrangler d1 create idea-board` and paste the printed `database_id` into `wrangler.toml`.
 3. Create the tables. Do **not** load `seed.sql` in production:
    `npx wrangler d1 execute idea-board --remote --file=migrations/0001_schema.sql`
-4. In `wrangler.toml`, set `ADMIN_EMAILS` to the moderators' emails, `DEV_MODE = "false"`, and `EMAIL_FROM` to an address on a domain you verify with your email provider.
-5. Sign-in emails go through [Resend](https://resend.com) (free tier available). Create an API key, then run `npx wrangler secret put RESEND_API_KEY`.
-6. `npm run deploy`. You get a `*.workers.dev` URL. Link to it from the HPCAN site, or attach a custom domain like `ideas.example.org` in the Cloudflare dashboard.
+4. In `wrangler.toml`, keep `DEV_MODE = "false"` and set `EMAIL_FROM` to an address on a domain you've verified in Resend.
+5. `npm run deploy`. The first time, Cloudflare asks you to pick a `workers.dev` subdomain.
+6. Store the secrets. Each command prompts for the value, which never goes into the repo:
+   - `npx wrangler secret put ADMIN_EMAILS`: moderator emails, comma-separated
+   - `npx wrangler secret put RESEND_API_KEY`: from [Resend](https://resend.com) (free tier available)
+7. Link to the `*.workers.dev` URL from the HPCAN site, or attach a custom domain like `ideas.example.org` in the Cloudflare dashboard.
+
+### Changing moderators
+
+Run `npx wrangler secret put ADMIN_EMAILS` and enter the full new list. It replaces the old one and takes effect right away. No redeploy is needed.
+
+### Bot protection (Turnstile)
+
+1. In the Cloudflare dashboard, open **Turnstile** and click **Add widget**. Choose mode **Managed** and add the site's hostname, for example `community-idea-board.hpcan.workers.dev`.
+2. Put the **site key** (public) in `wrangler.toml` as `TURNSTILE_SITE_KEY`.
+3. `npx wrangler secret put TURNSTILE_SECRET_KEY` and paste the **secret key**.
+4. `npm run deploy`.
+
+If `TURNSTILE_SITE_KEY` is empty, the check is off.
 
 ## Before a real launch
 
-- **Bot protection:** add Cloudflare Turnstile (free) to the sign-in form.
 - **Privacy note:** a short page explaining that emails are stored only to enforce one vote per person, are never shown publicly, and can be deleted on request.
 - **Accessibility pass:** test with a screen reader and keyboard only.
 - **Ownership:** keep this in a GitHub repo under an HPCAN org account, with at least two people who have access to the repo and the Cloudflare account.

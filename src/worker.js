@@ -44,7 +44,11 @@ async function route(request, env, url) {
   if (method === 'GET' && pathname === '/api/auth/verify') return verifyLogin(env, url);
   if (method === 'POST' && pathname === '/api/auth/logout') return logout(request, env);
   if (method === 'GET' && pathname === '/api/me') {
-    return json({ voter: me ? { email: me.email, isAdmin: isAdmin(env, me.email) } : null, categories: CATEGORIES });
+    return json({
+      voter: me ? { email: me.email, isAdmin: isAdmin(env, me.email) } : null,
+      categories: CATEGORIES,
+      turnstileSiteKey: env.TURNSTILE_SITE_KEY || null,
+    });
   }
 
   // ---- Public ideas ----
@@ -69,11 +73,12 @@ async function route(request, env, url) {
 // ---------------- Auth ----------------
 
 async function requestLogin(request, env, url) {
-  const { email } = await body(request);
+  const { email, turnstileToken } = await body(request);
   const clean = String(email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) || clean.length > 254) {
     throw new HttpError(400, 'Please enter a valid email address.');
   }
+  await verifyTurnstile(env, request, turnstileToken);
   const token = randomToken();
   await env.DB.prepare('INSERT INTO login_tokens (token_hash, email, expires_at) VALUES (?, ?, ?)')
     .bind(await sha256(token), clean, Date.now() + LOGIN_TOKEN_MINUTES * 60_000).run();
@@ -85,6 +90,21 @@ async function requestLogin(request, env, url) {
   }
   await sendLoginEmail(env, clean, link);
   return json({ ok: true });
+}
+
+// Bot check on sign-in. Off when TURNSTILE_SITE_KEY is empty.
+async function verifyTurnstile(env, request, token) {
+  if (!env.TURNSTILE_SITE_KEY) return;
+  if (!env.TURNSTILE_SECRET_KEY) throw new HttpError(500, 'Bot check is not configured.');
+  if (!token) throw new HttpError(400, 'Please complete the verification check.');
+  const form = new FormData();
+  form.append('secret', env.TURNSTILE_SECRET_KEY);
+  form.append('response', String(token));
+  const ip = request.headers.get('CF-Connecting-IP');
+  if (ip) form.append('remoteip', ip);
+  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: form });
+  const outcome = await res.json().catch(() => ({}));
+  if (!outcome.success) throw new HttpError(400, 'Verification failed. Please try the check again.');
 }
 
 async function sendLoginEmail(env, to, link) {
