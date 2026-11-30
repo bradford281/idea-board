@@ -1,0 +1,14 @@
+{
+  "name": "community-idea-board",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Prototype resident idea-submission and voting board (Cloudflare Workers + D1)",
+  "scripts": {
+    "db:init": "wrangler d1 execute idea-board --local --file=migrations/0001_schema.sql && wrangler d1 execute idea-board --local --file=migrations/seed.sql",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.1"
+  }
+}
